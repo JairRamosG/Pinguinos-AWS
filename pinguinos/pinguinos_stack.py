@@ -23,6 +23,7 @@ class PinguinosStack(Stack):
             construct_id: str,
             *,
             vpc: ec2.IVpc | None = None,
+            image_tag: str = "unknown",
             **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
 
