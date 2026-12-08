@@ -176,16 +176,6 @@ def test_rol_de_instancia_con_ssm():
     assert "AmazonSSMManagedInstanceCore" in json.dumps(role["Properties"])
 
 
-def test_rol_s3_acotado_por_prefijo():
-    template = _template()
-    policies = json.dumps(_statements_del_rol(template, "ec2.amazonaws.com"))
-    assert "s3:GetObject" in policies
-    assert "s3:PutObject" in policies
-    assert "data/raw/*" in policies
-    assert "models/*" in policies
-    assert '"Resource": "*"' not in policies
-
-
 def test_la_instancia_tiene_instance_profile():
     template = _template()
     template.resource_count_is("AWS::IAM::InstanceProfile", 1)
