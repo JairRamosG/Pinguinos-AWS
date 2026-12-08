@@ -124,10 +124,11 @@ Un solo bucket alcanza para empezar; los prefijos llevan la semántica.
 
 ```
 s3://pinguinos-<cuenta>-<region>/
-├── raw/
-│   └── penguins.csv                    # inmutable, nunca se sobrescribe
-├── processed/
-│   └── v1/penguins.parquet             # opcional, para iterar más rápido
+├── data/
+│   ├── raw/
+│   │   └── penguins.csv                # inmutable, nunca se sobrescribe
+│   └── processed/                      # opcional, para iterar más rápido
+│       └── v1/penguins.parquet
 ├── models/
 │   └── 2026-10-31T18-40-12Z/
 │       ├── model.pkl                   # Pipeline entrenado
@@ -136,13 +137,16 @@ s3://pinguinos-<cuenta>-<region>/
     └── 2026-10-31T18-40-12Z/cv.json     # métricas por fold
 ```
 
+El prefijo `data/` es el real: `configs/cloud.toml` apunta a
+`s3://pinguinos-<cuenta>/data/raw/penguins.csv`.
+
 Reglas:
 
 - **El bucket es privado.** Bloquea todo acceso público. Sin excepciones, nunca.
-- **Versionado activo.** A este tamaño no cuesta nada y te salva de sobrescribir `raw/` por
+- **Versionado activo.** A este tamaño no cuesta nada y te salva de sobrescribir `data/raw/` por
   accidente.
 - **Cifrado en reposo activo** (SSE-S3 es gratis).
-- `raw/` es solo de escritura inicial. Los datos derivados van a `processed/`.
+- `data/raw/` es solo de escritura inicial. Los datos derivados van a `data/processed/`.
 - La ruta del modelo es un **timestamp o un hash de contenido**, nunca `latest`. "Latest" no es
   una versión; es una condición de carrera.
 
