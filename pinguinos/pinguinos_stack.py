@@ -320,6 +320,15 @@ class PinguinosStack(Stack):
             ),
         )
 
+        # El script no adivina nada: lee estos cinco valores del stack.
+        public_subnets = dev_vpc.select_subnets(subnet_type=ec2.SubnetType.PUBLIC)
+
+        CfnOutput(self, "TrainingClusterName", value=cluster.cluster_name)
+        CfnOutput(self, "TrainingTaskDefinitionArn", value=task_definition.task_definition_arn)
+        CfnOutput(self, "TrainingSubnetIds", value=Fn.join(",", public_subnets.subnet_ids))
+        CfnOutput(self, "TrainingSecurityGroupId", value=train_sg.security_group_id)
+        CfnOutput(self, "TrainingLogGroupName", value=log_group.log_group_name)
+
         Tags.of(self).add("project", "pinguinos")
         Tags.of(self).add("env", "dev")
         Tags.of(self).add("owner", "jair")
