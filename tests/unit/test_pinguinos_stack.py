@@ -7,7 +7,7 @@ from aws_cdk import aws_ec2 as ec2
 from pinguinos.pinguinos_stack import PinguinosStack
 
 
-def _template() -> assertions.Template:
+def _template(image_tag: str = "abc1234") -> assertions.Template:
     app = core.App()
 
     network = core.Stack(app, "network")
@@ -21,7 +21,7 @@ def _template() -> assertions.Template:
         ],
     )
 
-    stack = PinguinosStack(app, "pinguinos", vpc = vpc)
+    stack = PinguinosStack(app, "pinguinos", vpc=vpc, image_tag=image_tag)
     return assertions.Template.from_stack(stack)
 
 
@@ -89,14 +89,14 @@ def _rol_para(template: assertions.Template, servicio: str) -> tuple[str, dict]:
     raise AssertionError(f"No hay rol asumible por {servicio}")
 
 
-def _statements_del_rol(template: assertions.Template, servicio: str) -> list[dict]:
+def _statements_de_rol(template: assertions.Template, logical_id: str) -> list[dict]:
     """Junta los statements inline y los de las políticas adjuntas.
 
     `Role.add_to_policy()` no escribe `Policies` dentro del rol: crea un
     `AWS::IAM::Policy` aparte con `Roles: [{Ref: <rol>}]`. Buscar solo en
     `Properties.Policies` del rol deja fuera justamente esos permisos.
     """
-    logical_id, role = _rol_para(template, servicio)
+    role = template.find_resources("AWS::IAM::Role")[logical_id]
     statements: list[dict] = []
     for policy in role["Properties"].get("Policies", []):
         statements.extend(policy["PolicyDocument"]["Statement"])
@@ -105,6 +105,31 @@ def _statements_del_rol(template: assertions.Template, servicio: str) -> list[di
         if {"Ref": logical_id} in attached:
             statements.extend(policy["Properties"]["PolicyDocument"]["Statement"])
     return statements
+
+
+def _statements_del_rol(template: assertions.Template, servicio: str) -> list[dict]:
+    logical_id, _ = _rol_para(template, servicio)
+    return _statements_de_rol(template, logical_id)
+
+
+def _task_definition(template: assertions.Template) -> dict:
+    tds = template.find_resources("AWS::ECS::TaskDefinition")
+    assert len(tds) == 1, f"Se esperaba una task definition, hay {len(tds)}"
+    return next(iter(tds.values()))
+
+
+def _contenedor(template: assertions.Template) -> dict:
+    return _task_definition(template)["Properties"]["ContainerDefinitions"][0]
+
+
+def _rol_de_la_task(template: assertions.Template, atributo: str) -> tuple[str, dict]:
+    logical_id = _task_definition(template)["Properties"][atributo]["Fn::GetAtt"][0]
+    return logical_id, template.find_resources("AWS::IAM::Role")[logical_id]
+
+
+def _by_sid(template: assertions.Template, atributo: str) -> dict:
+    logical_id, _ = _rol_de_la_task(template, atributo)
+    return {s.get("Sid"): s for s in _statements_de_rol(template, logical_id)}
 
 
 def test_hay_una_ec2_t3_micro():
@@ -136,28 +161,19 @@ def test_disco_raiz_30_gb_gp3_cifrado_y_se_borra_con_la_instancia():
     assert ebs["DeleteOnTermination"] is True
 
 
-def test_security_group_sin_reglas_de_entrada():
+def test_ningun_security_group_acepta_ingress():
     template = _template()
     template.resource_count_is("AWS::EC2::SecurityGroupIngress", 0)
     sgs = template.find_resources("AWS::EC2::SecurityGroup")
-    assert len(sgs) == 1
-    assert "SecurityGroupIngress" not in next(iter(sgs.values()))["Properties"]
+    assert len(sgs) == 2  # EC2 dev + train
+    for sg in sgs.values():
+        assert "SecurityGroupIngress" not in sg["Properties"]
 
 
 def test_rol_de_instancia_con_ssm():
     template = _template()
     _, role = _rol_para(template, "ec2.amazonaws.com")
     assert "AmazonSSMManagedInstanceCore" in json.dumps(role["Properties"])
-
-
-def test_rol_s3_acotado_por_prefijo():
-    template = _template()
-    policies = json.dumps(_statements_del_rol(template, "ec2.amazonaws.com"))
-    assert "s3:GetObject" in policies
-    assert "s3:PutObject" in policies
-    assert "data/raw/*" in policies
-    assert "models/*" in policies
-    assert '"Resource": "*"' not in policies
 
 
 def test_la_instancia_tiene_instance_profile():
@@ -257,3 +273,66 @@ def test_rol_puede_descargar_la_imagen_de_mlflow():
     assert attribute == "Arn"
     repos = template.find_resources("AWS::ECR::Repository")
     assert repos[logical_id]["Properties"]["RepositoryName"] == "pinguinos/mlflow"
+
+
+def test_hay_un_cluster_ecs_sin_capacidad():
+    _template().resource_count_is("AWS::ECS::Cluster", 1)
+
+
+def test_la_task_es_fargate_con_la_imagen_del_sha():
+    props = _task_definition(_template(image_tag="abc1234"))["Properties"]
+    assert props["RequiresCompatibilities"] == ["FARGATE"]
+    assert props["Cpu"] == "512"
+    assert props["Memory"] == "1024"
+    # La URI del repo es un token (Fn::Join), no un literal: se busca el tag.
+    assert ":abc1234" in json.dumps(_contenedor(_template())["Image"])
+
+
+def test_el_comando_usa_base_y_cloud():
+    assert _contenedor(_template())["Command"] == [
+        "--config", "configs/base.toml", "--config", "configs/cloud.toml",
+    ]
+
+
+def test_el_log_group_expira_a_los_14_dias():
+    groups = _template().find_resources("AWS::Logs::LogGroup")
+    assert len(groups) == 1
+    group = next(iter(groups.values()))
+    assert group["Properties"]["RetentionInDays"] == 14
+    assert group["DeletionPolicy"] == "Delete"
+
+
+def test_el_execution_role_solo_baja_train_y_escribe_logs():
+    template = _template()
+    _, role = _rol_de_la_task(template, "ExecutionRoleArn")
+    assert "ecs-tasks.amazonaws.com" in json.dumps(
+        role["Properties"]["AssumeRolePolicyDocument"]
+    )
+
+    by_sid = _by_sid(template, "ExecutionRoleArn")
+    assert set(by_sid["PullTrainImage"]["Action"]) == {
+        "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer", "ecr:BatchGetImage",
+    }
+    assert set(by_sid["WriteTrainingLogs"]["Action"]) == {
+        "logs:CreateLogStream", "logs:PutLogEvents",
+    }
+    # El rol que arranca el contenedor no toca S3.
+    assert not any("s3:" in json.dumps(s.get("Action", "")) for s in by_sid.values())
+
+
+def test_el_task_role_solo_toca_s3_por_prefijo():
+    by_sid = _by_sid(_template(), "TaskRoleArn")
+    assert by_sid["ReadRawData"]["Action"] == "s3:GetObject"
+    assert by_sid["WriteModels"]["Action"] == "s3:PutObject"
+    assert "data/raw/*" in json.dumps(by_sid["ReadRawData"]["Resource"])
+    assert "models/*" in json.dumps(by_sid["WriteModels"]["Resource"])
+    # El codigo del job no administra ECR ni recibe un recurso comodin.
+    assert not any("ecr:" in json.dumps(s.get("Action", "")) for s in by_sid.values())
+    assert '"Resource": "*"' not in json.dumps(list(by_sid.values()))
+
+
+def test_exporta_lo_que_necesita_el_script():
+    outputs = json.dumps(_template().find_outputs("*"))
+    for key in ("TrainingClusterName", "TrainingTaskDefinitionArn", "TrainingSubnetIds",
+                "TrainingSecurityGroupId", "TrainingLogGroupName"):
+        assert key in outputs

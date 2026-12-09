@@ -201,6 +201,54 @@ INFO f1_macro: 0.9906 +- 0.0121
 Que `accuracy` y `f1_macro` estén cerca no es casual: el dataset está moderadamente
 balanceado. Si divergieran, `f1_macro` sería la señal de que una clase se está perdiendo.
 
+### El entrenamiento como job (ECS Fargate)
+
+Desde #13 el mismo CLI corre además como **tarea efímera** en Fargate: nace, entrena y muere. No
+queda un servidor de entrenamiento encendido entre corridas.
+
+```mermaid
+flowchart LR
+    OP["run-training.sh --tag SHA"] --> VER["verifica la imagen en ECR"]
+    VER --> CDK["cdk deploy -c image_tag=SHA"]
+    CDK --> RUN["ecs run-task · FARGATE"]
+    RUN --> ECR["ECR pinguinos/train:SHA"]
+    RUN --> RAW["S3 data/raw/penguins.csv"]
+    RUN --> MOD["S3 models/RUN_ID/"]
+    RUN --> CW["CloudWatch /ecs/pinguinos/train"]
+    RUN --> EXIT["exit code 0 / 1 / 2"]
+```
+
+**Dos roles, no uno.** El *execution role* lo usa el agente de ECS **antes** de que arranque tu
+proceso: baja la imagen del repo `train` y escribe logs. El *task role* lo usa tu código **ya
+corriendo**: lee `data/raw/*` y escribe `models/*`. Ninguno tiene los permisos del otro, y los
+tests de CDK lo verifican.
+
+| | Execution role | Task role |
+|---|---|---|
+| Lo usa | el agente de ECS | tu proceso |
+| ECR | `GetAuthorizationToken`, `BatchGetImage`, `GetDownloadUrlForLayer`, `BatchCheckLayerAvailability` sobre `train` | — |
+| S3 | — | `GetObject` sobre `data/raw/*`, `PutObject` sobre `models/*` |
+| Logs | `CreateLogStream`, `PutLogEvents` | — |
+
+**El comando.** La imagen ya trae `configs/` (`Dockerfile.base` hace `COPY configs ./configs`), así
+que el `command` solo elige capas:
+
+```bash
+python -m penguins_ml.train --config configs/base.toml --config configs/cloud.toml
+```
+
+Otra config no reconstruye la imagen: `--config configs/exp_max_depth8.toml` reemplaza el
+`command` por `containerOverrides` y el `config_hash` cambia solo.
+
+**Por qué no escribe en MLflow.** El servidor MLflow vive en la EC2 y escucha en `127.0.0.1:5000`.
+Una tarea Fargate no lo alcanza: no hay ingress y el proceso ni siquiera está en la interfaz del
+host. La procedencia del job queda en `manifest.json` (`config_hash`, `data.etag`, `code.git_sha`).
+
+```bash
+./scripts/local/run-training.sh              # tag = HEAD corto
+./scripts/local/run-training.sh --tag 4f2a9c1
+```
+
 ---
 
 ## 5. Cómo se construyen las imágenes
@@ -692,7 +740,7 @@ y sabe **qué le falta** cuando alguna no tiene respuesta.
 
 ## 11. Estado del proyecto
 
-Actualizado al: **2026-11-27**
+Actualizado al: **2026-12-08**
 
 | Issue | Estado | Qué existe ya |
 |---|---|---|
@@ -708,7 +756,7 @@ Actualizado al: **2026-11-27**
 | #10 EC2 dev | ✅ construido y verificado | `t3.micro` AL2023 en subred pública, sin ingress · EBS `gp3` 30 GB cifrado · IMDSv2 · instance profile con SSM + S3 por prefijo · auto-stop 05:00 UTC con `AWS-StopEC2Instance` · VPC inyectable · 12 tests de CDK · el primer deploy falló en la asociación SSM y se corrigió con `ParameterValues`; el deploy real se hizo al construir #11 |
 | #11 Jupyter | ✅ construido | Contenedor `pinguinos/jupyter:<SHA>` sobre la EC2 · `-p 127.0.0.1:8888` + túnel `AWS-StartPortForwardingSession` · bind mounts en `/srv/pinguinos` · `--restart unless-stopped` + Docker habilitado · swap 2 GB · hop limit 2 · permisos ECR acotados al repo · pull verificado por `scripts/remoto/instance-deploy.sh` · pull, túnel y notebook contra S3 verificados en la instancia · 22 tests de CDK |
 | #12 MLflow | ✅ construido | Contenedor `pinguinos/mlflow:<SHA>` en la misma EC2 · SQLite y artefactos en `/srv/pinguinos/mlflow` · red `pinguinos` (Jupyter lo ve como `mlflow:5000`) · `127.0.0.1:5000` + túnel SSM · `--workers=1` y `--allowed-hosts` por la seguridad de MLflow 3.18 · repo ECR y pull acotado a jupyter+mlflow · `train` registra parámetros, métricas por fold y artefactos; manifest v2 con `tracking.run_id` · dos corridas comparadas (max_depth 5 vs 8) · deploy por `scripts/remoto/instance-deploy.sh` |
-| #13 Training job | ⬜ pendiente | — |
+| #13 Training job | ✅ construido y verificado | Cluster ECS sin capacidad · SG propio sin reglas de entrada · log group `/ecs/pinguinos/train` con 14 días · dos roles disjuntos (execution: ECR + logs · task: S3 `data/raw/*` y `models/*`) · task definition Fargate 0.5 vCPU / 1 GB con la imagen `pinguinos/train:<SHA>` por contexto de CDK · `scripts/local/run-training.sh` verifica el tag en ECR, despliega, lanza y espera · 28 tests de CDK · **run real en Fargate**: task `2fd6a03683cb4d3e9bccd981584b2205`, artefacto `models/2026-12-09T00-12-20Z/`, accuracy 0.9913 ± 0.0116 y f1_macro 0.9906 ± 0.0121 |
 | #14 Fargate serve | ⬜ pendiente | — |
 | #15 Operación | ⬜ pendiente | — |
 | #16 Alarmas y costo | ⬜ pendiente | — |
@@ -753,9 +801,9 @@ flowchart TB
         EC2["EC2 dev<br/>t3.micro · EBS 30 GB · SSM · auto-stop"]
         JUP["Jupyter sobre la EC2<br/>contenedor · loopback + túnel SSM<br/>EBS como copia de trabajo"]
         MLF["MLflow en la misma EC2<br/>SQLite + artefactos en EBS<br/>red pinguinos · 1 worker"]
+        JOB["training job<br/>ECS Fargate · 2 roles · log 14d"]
     end
     subgraph DESPUES["Lo que viene"]
-        JOB["training job"]
         SRV["Fargate serve"]
         OBS["CloudWatch + alarmas"]
         CI["CI/CD OIDC"]
@@ -781,6 +829,7 @@ flowchart TB
 | 2026-11-18 | Issue #10 construido: EC2 `t3.micro` (AL2023) en subred pública sin reglas de entrada, EBS `gp3` 30 GB cifrado, IMDSv2, instance profile con `AmazonSSMManagedInstanceCore` + S3 por prefijo, y auto-stop con la asociación `AWS-StopEC2Instance` a las 05:00 UTC. La VPC se inyecta para poder testear sin red; 12 tests de CDK. El primer deploy falló porque SSM exige `Targets` junto a `AutomationTargetParameterName` y, para runbooks de Automation, la key es `ParameterValues`; CloudFormation revirtió el create y el stack no queda en la cuenta. Se agrega §8 "La máquina de desarrollo". |
 | 2026-11-24 | Issue #11 construido: JupyterLab corre en un contenedor sobre la EC2, publicado solo en loopback y alcanzado por un túnel SSM (`AWS-StartPortForwardingSession`); bind mounts en `/srv/pinguinos`, `--restart unless-stopped`, Docker habilitado y swap de 2 GB. El hop limit sube a 2 porque el contenedor cruza el bridge de Docker y con 1 no llegaba al IMDS. El rol recibe los permisos mínimos de ECR acotados al repo de Jupyter, y el test de S3 pasa a filtrar por acciones `s3:` porque `GetAuthorizationToken` exige `*`. `scripts/pull-jupyter.sh` automatizaba login, pull y verificación del label de revisión (reemplazado en #12 por `scripts/remoto/instance-deploy.sh`). Verificado en la instancia: pull, túnel y notebook contra S3. 22 tests de CDK. Se agrega §8 "Jupyter vive en un contenedor". |
 | 2026-11-27 | Issue #12 construido: MLflow corre en un contenedor sobre la misma EC2, con SQLite y artefactos en `/srv/pinguinos/mlflow` y solo loopback (`127.0.0.1:5000`) alcanzado por túnel SSM. Jupyter lo ve como `mlflow:5000` por la red Docker. La imagen usa `--workers=1` porque los 4 workers por defecto llenaban el swap de la t3.micro, y `--allowed-hosts` porque MLflow 3.18 rechaza Host desconocidos. El stack agrega el repo `pinguinos/mlflow` y pull acotado a jupyter+mlflow; bajar `train`/`serve` da `AccessDenied` por diseño. `train` registra parámetros, métricas por fold y artefactos, y el manifest pasa a v2 con `tracking.run_id`. Verificado: dos corridas comparadas (max_depth 5 vs 8) y UI por túnel. Los scripts se separan en `local/` y `remoto/`, con `remote-run.sh` para ejecutar por SSM; se retira `pull-jupyter.sh`. |
+| 2026-12-08 | Issue #13 construido: el entrenamiento corre como tarea Fargate efímera. Cluster ECS sin capacidad, SG propio sin reglas de entrada, log group `/ecs/pinguinos/train` con 14 días y dos roles disjuntos: el *execution role* baja la imagen `pinguinos/train:<SHA>` y escribe logs; el *task role* lee `data/raw/*` y escribe `models/*`. La task definition apunta a un tag explícito que entra por contexto de CDK (`-c image_tag=<SHA>`), nunca `latest`. `scripts/local/run-training.sh` verifica que el tag exista en ECR, despliega la task definition, lanza el `run-task`, espera el resultado y muestra log y artefacto. El job no registra en MLflow: el servidor escucha en loopback sobre la EC2 y la procedencia queda en `manifest.json`. 28 tests de CDK. Verificado con un run real en Fargate: task `2fd6a03683cb4d3e9bccd981584b2205`, artefacto en `models/2026-12-09T00-12-20Z/` con accuracy 0.9913 ± 0.0116 y f1_macro 0.9906 ± 0.0121. Se agrega §4 "El entrenamiento como job". |
 
 ---
 

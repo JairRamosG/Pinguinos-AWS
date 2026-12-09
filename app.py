@@ -20,6 +20,8 @@ PinguinosStack(app, "PinguinosStack",
         region=os.getenv('CDK_DEFAULT_REGION')
         ),
 
+    image_tag = app.node.try_get_context("image_tag") or os.getenv('PENGUINS_TAG') or "unknown"
+
     # Uncomment the next line if you know exactly what Account and Region you
     # want to deploy the stack to. */
 
