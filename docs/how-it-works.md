@@ -443,6 +443,45 @@ PENGUINS_MODEL_URI=s3://pinguinos-792440910424/models/ docker compose up serve
 Streamlit. Por eso los tests pueden probar la lógica sin levantar una sesión, y la
 UI se prueba con `AppTest`, el harness oficial de Streamlit.
 
+### El servicio en Fargate
+
+Desde #14 el modelo también se sirve como **servicio ECS**: una tarea que se mantiene encendida,
+se reemplaza cuando cambia la imagen y se reinicia si cae. Es el otro extremo del ciclo: el job
+(#13) nace y muere; el servicio se queda.
+
+```mermaid
+flowchart LR
+    OP["deploy-serve.sh<br/>IP + run + tag"] --> ECR["ECR serve:SHA"]
+    OP --> CDK["cdk deploy<br/>PinguinosServeStack"]
+    CDK --> SVC["ECS service<br/>1 tarea · IP pública"]
+    SVC --> S3["S3 models/RUN_ID/"]
+    YOU["tu IP"] -->|"8501"| SVC
+    OTRA["otra IP"] -.->|"bloqueado"| SVC
+```
+
+Tres cosas que cambian respecto de #13:
+
+- **Ciclo de vida.** Un servicio tiene desired count; si la tarea muere, ECS la reemplaza. La IP
+  pública es de la tarea, así que **cambia** en cada reemplazo: no es una URL estable.
+- **Frontera.** Sin balanceador, el **security group** es la única frontera: una regla `8501`
+  desde tu `/32`. Si falta la IP, el SG queda cerrado y nadie entra.
+- **Rol.** El código de inferencia solo **lee**: `s3:GetObject` sobre `models/*`. Sin escritura
+  y sin `ListBucket`, porque la run va pineada en vez de elegir "la más reciente" listando.
+
+| | Execution role | Task role |
+|---|---|---|
+| Lo usa | el agente de ECS | tu proceso |
+| ECR | pull de `pinguinos/serve` | — |
+| S3 | — | `GetObject` sobre `models/*` |
+| Logs | `CreateLogStream`, `PutLogEvents` | — |
+
+**Cómo llega el modelo.** `PENGUINS_MODEL_URI` apunta a una run exacta
+(`s3://…/models/<run_id>`, **sin barra final**). La carga ocurre una vez por proceso, en el primer
+render; el log `modelo <run> cargado` es la prueba de que está sirviendo ese artefacto.
+
+**Salud.** `/_stcore/health` valida el servidor de Streamlit, no el modelo: si la UI muestra error
+pero el health responde `ok`, el problema es la run, no la red.
+
 ---
 
 ## 7. Los tres viajes de un cambio
@@ -740,7 +779,7 @@ y sabe **qué le falta** cuando alguna no tiene respuesta.
 
 ## 11. Estado del proyecto
 
-Actualizado al: **2026-12-08**
+Actualizado al: **2026-12-10**
 
 | Issue | Estado | Qué existe ya |
 |---|---|---|
@@ -757,7 +796,7 @@ Actualizado al: **2026-12-08**
 | #11 Jupyter | ✅ construido | Contenedor `pinguinos/jupyter:<SHA>` sobre la EC2 · `-p 127.0.0.1:8888` + túnel `AWS-StartPortForwardingSession` · bind mounts en `/srv/pinguinos` · `--restart unless-stopped` + Docker habilitado · swap 2 GB · hop limit 2 · permisos ECR acotados al repo · pull verificado por `scripts/remoto/instance-deploy.sh` · pull, túnel y notebook contra S3 verificados en la instancia · 22 tests de CDK |
 | #12 MLflow | ✅ construido | Contenedor `pinguinos/mlflow:<SHA>` en la misma EC2 · SQLite y artefactos en `/srv/pinguinos/mlflow` · red `pinguinos` (Jupyter lo ve como `mlflow:5000`) · `127.0.0.1:5000` + túnel SSM · `--workers=1` y `--allowed-hosts` por la seguridad de MLflow 3.18 · repo ECR y pull acotado a jupyter+mlflow · `train` registra parámetros, métricas por fold y artefactos; manifest v2 con `tracking.run_id` · dos corridas comparadas (max_depth 5 vs 8) · deploy por `scripts/remoto/instance-deploy.sh` |
 | #13 Training job | ✅ construido y verificado | Cluster ECS sin capacidad · SG propio sin reglas de entrada · log group `/ecs/pinguinos/train` con 14 días · dos roles disjuntos (execution: ECR + logs · task: S3 `data/raw/*` y `models/*`) · task definition Fargate 0.5 vCPU / 1 GB con la imagen `pinguinos/train:<SHA>` por contexto de CDK · `scripts/local/run-training.sh` verifica el tag en ECR, despliega, lanza y espera · 28 tests de CDK · **run real en Fargate**: task `2fd6a03683cb4d3e9bccd981584b2205`, artefacto `models/2026-12-09T00-12-20Z/`, accuracy 0.9913 ± 0.0116 y f1_macro 0.9906 ± 0.0121 |
-| #14 Fargate serve | ⬜ pendiente | — |
+| #14 Fargate serve | 🔨 en construcción | Stack `PinguinosServeStack` separado: cluster propio, servicio Fargate de 1 tarea con IP pública, SG con un solo ingress `8501` desde tu `/32`, log group `/ecs/pinguinos/serve` 14 días, execution role (ECR + logs) y task role (solo `GetObject` en `models/*`), `PENGUINS_MODEL_URI` pineada a una run · ⬜ falta `deploy-serve.sh` (archivo vacío) y los tests del stack |
 | #15 Operación | ⬜ pendiente | — |
 | #16 Alarmas y costo | ⬜ pendiente | — |
 | #17 CI/CD | ⬜ pendiente | — |
