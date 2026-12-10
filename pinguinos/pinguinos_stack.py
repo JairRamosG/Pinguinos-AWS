@@ -238,7 +238,7 @@ class PinguinosStack(Stack):
         # costo en reposo. Solo el nombre al que se le manda el run-task.
         cluster = ecs.Cluster(
             self, "TrainingCluster", vpc=dev_vpc,
-            cluster_name="pinguinos", container_insights=False,
+            cluster_name="pinguinos", container_insights_v2=ecs.ContainerInsights.DISABLED,
         )
 
         # La tarea no recibe trafico: el SG declara el aislamiento sin abrir nada.
