@@ -188,6 +188,7 @@ class PinguinosServeStack(Stack):
             security_groups=[serve_sg],
             min_healthy_percent=0,
             max_healthy_percent=100,
+            circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
         )
 
         CfnOutput(self, "ServeClusterName", value=cluster.cluster_name)
