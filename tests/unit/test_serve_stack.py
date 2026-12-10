@@ -43,6 +43,14 @@ def _rol_de_la_task(template: assertions.Template, atributo: str) -> tuple[str, 
     return logical_id, template.find_resources("AWS::IAM::Role")[logical_id]
 
 
+def _sg_ingress(template: assertions.Template) -> list[dict]:
+    """CDK inlinea add_ingress_rule en el SG; no crea SecurityGroupIngress."""
+    rules: list[dict] = []
+    for sg in template.find_resources("AWS::EC2::SecurityGroup").values():
+        rules.extend(sg["Properties"].get("SecurityGroupIngress", []))
+    return rules
+
+
 def _statements(template: assertions.Template, logical_id: str) -> list[dict]:
     role = template.find_resources("AWS::IAM::Role")[logical_id]
     statements: list[dict] = []
@@ -65,19 +73,17 @@ def test_el_servicio_tiene_una_tarea_con_ip_publica():
 
 
 def test_el_sg_solo_abre_8501_desde_tu_ip():
-    template = _template()
-    rules = template.find_resources("AWS::EC2::SecurityGroupIngress")
+    rules = _sg_ingress(_template())
     assert len(rules) == 1
-    props = next(iter(rules.values()))["Properties"]
-    assert props["FromPort"] == 8501
-    assert props["ToPort"] == 8501
-    assert props["IpProtocol"] == "tcp"
-    assert props["CidrIp"] == "203.0.113.7/32"
+    rule = rules[0]
+    assert rule["FromPort"] == 8501
+    assert rule["ToPort"] == 8501
+    assert rule["IpProtocol"] == "tcp"
+    assert rule["CidrIp"] == "203.0.113.7/32"
 
 
 def test_sin_ip_no_hay_ingress():
-    template = _template(allowed_ip="")
-    template.resource_count_is("AWS::EC2::SecurityGroupIngress", 0)
+    assert _sg_ingress(_template(allowed_ip="")) == []
 
 
 def test_el_task_role_solo_lee_models():
@@ -132,4 +138,5 @@ def test_reemplazar_la_tarea_no_deja_dos_corriendo():
     service = next(iter(template.find_resources("AWS::ECS::Service").values()))
     config = service["Properties"]["DeploymentConfiguration"]
     assert config["MinimumHealthyPercent"] == 0
-    assert config["MaximumHealthyPercent"] == 100
+    assert config["MaximumPercent"] == 100
+    assert config["DeploymentCircuitBreaker"]["Rollback"] is True
