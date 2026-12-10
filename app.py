@@ -4,30 +4,33 @@ import os
 import aws_cdk as cdk
 
 from pinguinos.pinguinos_stack import PinguinosStack
+from pinguinos.serve_stack import PinguinosServeStack
 
 
 app = cdk.App()
-PinguinosStack(app, "PinguinosStack",
-    # If you don't specify 'env', this stack will be environment-agnostic.
-    # Account/Region-dependent features and context lookups will not work,
-    # but a single synthesized template can be deployed anywhere.
 
-    # Uncomment the next line to specialize this stack for the AWS Account
-    # and Region that are implied by the current CLI configuration.
-
-    env=cdk.Environment(
+env=cdk.Environment(
         account=os.getenv('CDK_DEFAULT_ACCOUNT'),
         region=os.getenv('CDK_DEFAULT_REGION')
-        ),
+        )
 
-    image_tag = app.node.try_get_context("image_tag") or os.getenv('PENGUINS_TAG') or "unknown"
+image_tag = app.node.try_get_context("image_tag") or os.getenv('PENGUINS_TAG') or "unknown"
 
-    # Uncomment the next line if you know exactly what Account and Region you
-    # want to deploy the stack to. */
 
-    #env=cdk.Environment(account='123456789012', region='us-east-1'),
+pinguinos = PinguinosStack(
+    app, "PinguinosStack",
+    env=env,
+    image_tag=image_tag
+)
 
-    # For more information, see https://docs.aws.amazon.com/cdk/latest/guide/environments.html
-    )
+PinguinosServeStack(
+    app, "PinguinosServeStack",
+    env=env,
+    vpc=pinguinos.dev_vpc,
+    bucket_name=pinguinos.bucket.bucket_name,
+    image_tag=image_tag,
+    model_run=app.node.try_get_context("model_run") or "",
+    allowed_ip=app.node.try_get_context("allowed_ip") or "",
+)
 
 app.synth()

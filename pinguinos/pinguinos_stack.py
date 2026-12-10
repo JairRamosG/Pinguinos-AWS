@@ -41,6 +41,9 @@ class PinguinosStack(Stack):
             removal_policy=RemovalPolicy.DESTROY,
             auto_delete_objects=True,
         )
+        # Para que lo herede el otro stack en el app.py
+        self.bucket = bucket
+
 
         CfnOutput(
             self,
@@ -78,6 +81,8 @@ class PinguinosStack(Stack):
             "DefaultVpc",
             is_default = True
         )
+        # para que lo herede el otro stack en el app.py
+        self.dev_vpc = dev_vpc
 
         # --- Grupo de seguridad --- 
         dev_sg = ec2.SecurityGroup(
