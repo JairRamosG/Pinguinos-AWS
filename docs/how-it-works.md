@@ -443,6 +443,45 @@ PENGUINS_MODEL_URI=s3://pinguinos-792440910424/models/ docker compose up serve
 Streamlit. Por eso los tests pueden probar la lógica sin levantar una sesión, y la
 UI se prueba con `AppTest`, el harness oficial de Streamlit.
 
+### El servicio en Fargate
+
+Desde #14 el modelo también se sirve como **servicio ECS**: una tarea que se mantiene encendida,
+se reemplaza cuando cambia la imagen y se reinicia si cae. Es el otro extremo del ciclo: el job
+(#13) nace y muere; el servicio se queda.
+
+```mermaid
+flowchart LR
+    OP["deploy-serve.sh<br/>IP + run + tag"] --> ECR["ECR serve:SHA"]
+    OP --> CDK["cdk deploy<br/>PinguinosServeStack"]
+    CDK --> SVC["ECS service<br/>1 tarea · IP pública"]
+    SVC --> S3["S3 models/RUN_ID/"]
+    YOU["tu IP"] -->|"8501"| SVC
+    OTRA["otra IP"] -.->|"bloqueado"| SVC
+```
+
+Tres cosas que cambian respecto de #13:
+
+- **Ciclo de vida.** Un servicio tiene desired count; si la tarea muere, ECS la reemplaza. La IP
+  pública es de la tarea, así que **cambia** en cada reemplazo: no es una URL estable.
+- **Frontera.** Sin balanceador, el **security group** es la única frontera: una regla `8501`
+  desde tu `/32`. Si falta la IP, el SG queda cerrado y nadie entra.
+- **Rol.** El código de inferencia solo **lee**: `s3:GetObject` sobre `models/*`. Sin escritura
+  y sin `ListBucket`, porque la run va pineada en vez de elegir "la más reciente" listando.
+
+| | Execution role | Task role |
+|---|---|---|
+| Lo usa | el agente de ECS | tu proceso |
+| ECR | pull de `pinguinos/serve` | — |
+| S3 | — | `GetObject` sobre `models/*` |
+| Logs | `CreateLogStream`, `PutLogEvents` | — |
+
+**Cómo llega el modelo.** `PENGUINS_MODEL_URI` apunta a una run exacta
+(`s3://…/models/<run_id>`, **sin barra final**). La carga ocurre una vez por proceso, en el primer
+render; el log `modelo <run> cargado` es la prueba de que está sirviendo ese artefacto.
+
+**Salud.** `/_stcore/health` valida el servidor de Streamlit, no el modelo: si la UI muestra error
+pero el health responde `ok`, el problema es la run, no la red.
+
 ---
 
 ## 7. Los tres viajes de un cambio
@@ -740,7 +779,7 @@ y sabe **qué le falta** cuando alguna no tiene respuesta.
 
 ## 11. Estado del proyecto
 
-Actualizado al: **2026-12-08**
+Actualizado al: **2026-12-10**
 
 | Issue | Estado | Qué existe ya |
 |---|---|---|
@@ -757,7 +796,7 @@ Actualizado al: **2026-12-08**
 | #11 Jupyter | ✅ construido | Contenedor `pinguinos/jupyter:<SHA>` sobre la EC2 · `-p 127.0.0.1:8888` + túnel `AWS-StartPortForwardingSession` · bind mounts en `/srv/pinguinos` · `--restart unless-stopped` + Docker habilitado · swap 2 GB · hop limit 2 · permisos ECR acotados al repo · pull verificado por `scripts/remoto/instance-deploy.sh` · pull, túnel y notebook contra S3 verificados en la instancia · 22 tests de CDK |
 | #12 MLflow | ✅ construido | Contenedor `pinguinos/mlflow:<SHA>` en la misma EC2 · SQLite y artefactos en `/srv/pinguinos/mlflow` · red `pinguinos` (Jupyter lo ve como `mlflow:5000`) · `127.0.0.1:5000` + túnel SSM · `--workers=1` y `--allowed-hosts` por la seguridad de MLflow 3.18 · repo ECR y pull acotado a jupyter+mlflow · `train` registra parámetros, métricas por fold y artefactos; manifest v2 con `tracking.run_id` · dos corridas comparadas (max_depth 5 vs 8) · deploy por `scripts/remoto/instance-deploy.sh` |
 | #13 Training job | ✅ construido y verificado | Cluster ECS sin capacidad · SG propio sin reglas de entrada · log group `/ecs/pinguinos/train` con 14 días · dos roles disjuntos (execution: ECR + logs · task: S3 `data/raw/*` y `models/*`) · task definition Fargate 0.5 vCPU / 1 GB con la imagen `pinguinos/train:<SHA>` por contexto de CDK · `scripts/local/run-training.sh` verifica el tag en ECR, despliega, lanza y espera · 28 tests de CDK · **run real en Fargate**: task `2fd6a03683cb4d3e9bccd981584b2205`, artefacto `models/2026-12-09T00-12-20Z/`, accuracy 0.9913 ± 0.0116 y f1_macro 0.9906 ± 0.0121 |
-| #14 Fargate serve | ⬜ pendiente | — |
+| #14 Fargate serve | ✅ construido y verificado | Stack `PinguinosServeStack` separado: cluster propio, servicio Fargate de 1 tarea con IP pública, SG con un solo ingress `8501` desde el `/32` del operador (sin IP, el SG queda cerrado), log group `/ecs/pinguinos/serve` 14 días + `DESTROY`, execution role (ECR + logs) y task role (solo `GetObject` en `models/*`), `PENGUINS_MODEL_URI` pineada a una run sin barra final, circuit breaker con rollback · verificado: `/_stcore/health` respondió `ok` desde la IP del operador y no conectó desde otra red; el log nombró la run servida · 9 tests del stack |
 | #15 Operación | ⬜ pendiente | — |
 | #16 Alarmas y costo | ⬜ pendiente | — |
 | #17 CI/CD | ⬜ pendiente | — |
@@ -802,9 +841,9 @@ flowchart TB
         JUP["Jupyter sobre la EC2<br/>contenedor · loopback + túnel SSM<br/>EBS como copia de trabajo"]
         MLF["MLflow en la misma EC2<br/>SQLite + artefactos en EBS<br/>red pinguinos · 1 worker"]
         JOB["training job<br/>ECS Fargate · 2 roles · log 14d"]
+        SRV["servicio de inferencia<br/>Fargate · :8501 · SG por IP"]
     end
     subgraph DESPUES["Lo que viene"]
-        SRV["Fargate serve"]
         OBS["CloudWatch + alarmas"]
         CI["CI/CD OIDC"]
     end
@@ -829,6 +868,7 @@ flowchart TB
 | 2026-11-18 | Issue #10 construido: EC2 `t3.micro` (AL2023) en subred pública sin reglas de entrada, EBS `gp3` 30 GB cifrado, IMDSv2, instance profile con `AmazonSSMManagedInstanceCore` + S3 por prefijo, y auto-stop con la asociación `AWS-StopEC2Instance` a las 05:00 UTC. La VPC se inyecta para poder testear sin red; 12 tests de CDK. El primer deploy falló porque SSM exige `Targets` junto a `AutomationTargetParameterName` y, para runbooks de Automation, la key es `ParameterValues`; CloudFormation revirtió el create y el stack no queda en la cuenta. Se agrega §8 "La máquina de desarrollo". |
 | 2026-11-24 | Issue #11 construido: JupyterLab corre en un contenedor sobre la EC2, publicado solo en loopback y alcanzado por un túnel SSM (`AWS-StartPortForwardingSession`); bind mounts en `/srv/pinguinos`, `--restart unless-stopped`, Docker habilitado y swap de 2 GB. El hop limit sube a 2 porque el contenedor cruza el bridge de Docker y con 1 no llegaba al IMDS. El rol recibe los permisos mínimos de ECR acotados al repo de Jupyter, y el test de S3 pasa a filtrar por acciones `s3:` porque `GetAuthorizationToken` exige `*`. `scripts/pull-jupyter.sh` automatizaba login, pull y verificación del label de revisión (reemplazado en #12 por `scripts/remoto/instance-deploy.sh`). Verificado en la instancia: pull, túnel y notebook contra S3. 22 tests de CDK. Se agrega §8 "Jupyter vive en un contenedor". |
 | 2026-11-27 | Issue #12 construido: MLflow corre en un contenedor sobre la misma EC2, con SQLite y artefactos en `/srv/pinguinos/mlflow` y solo loopback (`127.0.0.1:5000`) alcanzado por túnel SSM. Jupyter lo ve como `mlflow:5000` por la red Docker. La imagen usa `--workers=1` porque los 4 workers por defecto llenaban el swap de la t3.micro, y `--allowed-hosts` porque MLflow 3.18 rechaza Host desconocidos. El stack agrega el repo `pinguinos/mlflow` y pull acotado a jupyter+mlflow; bajar `train`/`serve` da `AccessDenied` por diseño. `train` registra parámetros, métricas por fold y artefactos, y el manifest pasa a v2 con `tracking.run_id`. Verificado: dos corridas comparadas (max_depth 5 vs 8) y UI por túnel. Los scripts se separan en `local/` y `remoto/`, con `remote-run.sh` para ejecutar por SSM; se retira `pull-jupyter.sh`. |
+| 2026-12-10 | Issue #14 construido: el modelo se sirve como servicio ECS Fargate con IP pública. Stack propio (`PinguinosServeStack`) para que los deploys de entrenamiento no toquen su security group. Una tarea, `assign_public_ip` y un solo ingress `8501` desde el `/32` del operador; sin `allowed_ip` el SG queda cerrado. Task role de solo lectura (`s3:GetObject` en `models/*`) porque `PENGUINS_MODEL_URI` va pineada a una run exacta, sin barra final, para no necesitar `s3:ListBucket`. Health check con `python`/`urllib` porque la imagen no trae `curl`; circuit breaker con rollback para no esperar 3 horas ante un arranque fallido. Verificado: health `ok` desde la IP del operador, bloqueado desde otra red, y el log nombra la run servida. Se agrega §6 "El servicio en Fargate". |
 | 2026-12-08 | Issue #13 construido: el entrenamiento corre como tarea Fargate efímera. Cluster ECS sin capacidad, SG propio sin reglas de entrada, log group `/ecs/pinguinos/train` con 14 días y dos roles disjuntos: el *execution role* baja la imagen `pinguinos/train:<SHA>` y escribe logs; el *task role* lee `data/raw/*` y escribe `models/*`. La task definition apunta a un tag explícito que entra por contexto de CDK (`-c image_tag=<SHA>`), nunca `latest`. `scripts/local/run-training.sh` verifica que el tag exista en ECR, despliega la task definition, lanza el `run-task`, espera el resultado y muestra log y artefacto. El job no registra en MLflow: el servidor escucha en loopback sobre la EC2 y la procedencia queda en `manifest.json`. 28 tests de CDK. Verificado con un run real en Fargate: task `2fd6a03683cb4d3e9bccd981584b2205`, artefacto en `models/2026-12-09T00-12-20Z/` con accuracy 0.9913 ± 0.0116 y f1_macro 0.9906 ± 0.0121. Se agrega §4 "El entrenamiento como job". |
 
 ---
