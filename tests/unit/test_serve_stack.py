@@ -182,7 +182,7 @@ def test_el_schedule_de_la_manana_enciende_y_el_de_la_noche_apaga():
     on_schedule = by_name["pinguinos-serve-on"]
     off = _target_input(by_name["pinguinos-serve-off"])
     on = _target_input(on_schedule)
-    assert (on["desiredCount"], off["desiredCount"]) == (1, 0)
+    assert (on["DesiredCount"], off["DesiredCount"]) == (1, 0)
     # service y cluster son tokens: se verifican por el recurso que referencian
     raw = json.dumps(on_schedule["Properties"]["Target"]["Input"])
     assert "ServeService" in raw

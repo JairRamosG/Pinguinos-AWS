@@ -219,10 +219,13 @@ class PinguinosServeStack(Stack):
                 target=scheduler_targets.Universal(
                     service="ecs",
                     action="updateService",
+                    # El target universal manda el payload tal cual al API de
+                    # ECS: los campos van en PascalCase (Service, Cluster,
+                    # DesiredCount), no como los flags de la CLI.
                     input=scheduler.ScheduleTargetInput.from_object({
-                        "service": service.service_name,
-                        "cluster": cluster.cluster_name,
-                        "desiredCount": desired_count,
+                        "Service": service.service_name,
+                        "Cluster": cluster.cluster_name,
+                        "DesiredCount": desired_count,
                     }),
                     policy_statements=[iam.PolicyStatement(
                         actions=["ecs:UpdateService"],
