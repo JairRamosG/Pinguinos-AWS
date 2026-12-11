@@ -11,12 +11,20 @@ from aws_cdk import (
     aws_iam as iam,
     aws_logs as logs,
     aws_s3 as s3,
+    aws_scheduler as scheduler,
+    aws_scheduler_targets as scheduler_targets
 )
 from constructs import Construct
 
 SERVE_REPOSITORY = "pinguinos/serve"
 SERVE_PORT = 8501
 SERVE_LOG_GROUP = "/ecs/pinguinos/serve"
+
+SERVE_CLUSTER = "pinguinos-serve"
+SERVE_SERVICE = "pinguinos-serve"
+
+SERVE_ON_CRON = (15, 0) # 9:00 AM CDMX
+SERVE_OFF_CRON= (23, 0) # 5:00 PM CDMX
 
 class PinguinosServeStack(Stack):
     def __init__(
@@ -189,6 +197,52 @@ class PinguinosServeStack(Stack):
             min_healthy_percent=0,
             max_healthy_percent=100,
             circuit_breaker=ecs.DeploymentCircuitBreaker(rollback=True),
+        )
+
+        # Enciende y apaga el servicio sin deploy.
+        def _schedule(
+            construct_id: str,
+            name: str,
+            description: str,
+            hour: int,
+            minute: int,
+            desired_count: int,
+        ) -> scheduler.Schedule:
+            return scheduler.Schedule(
+                self, construct_id,
+                schedule_name=name,
+                description=description,
+                schedule=scheduler.ScheduleExpression.cron(
+                    hour=str(hour),
+                    minute=str(minute)
+                ),
+                target=scheduler_targets.Universal(
+                    service="ecs",
+                    action="updateService",
+                    # El target universal manda el payload tal cual al API de
+                    # ECS: los campos van en PascalCase (Service, Cluster,
+                    # DesiredCount), no como los flags de la CLI.
+                    input=scheduler.ScheduleTargetInput.from_object({
+                        "Service": service.service_name,
+                        "Cluster": cluster.cluster_name,
+                        "DesiredCount": desired_count,
+                    }),
+                    policy_statements=[iam.PolicyStatement(
+                        actions=["ecs:UpdateService"],
+                        resources=[service.service_arn],
+                    )],
+                ),
+            )
+
+        _schedule(
+            "ServeOnSchedule", "pinguinos-serve-on",
+            "Enciende el servicio de inferencia 9:00 AM CDMX",
+            *SERVE_ON_CRON, desired_count=1,
+        )
+        _schedule(
+            "ServeOffSchedule", "pinguinos-serve-off",
+            "Apaga el servicio de inferencia 5:00 PM CDMX",
+            *SERVE_OFF_CRON, desired_count=0,
         )
 
         CfnOutput(self, "ServeClusterName", value=cluster.cluster_name)
