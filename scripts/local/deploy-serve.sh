@@ -80,12 +80,7 @@ echo "==> esperando a que el servicio quede estable (paga el pull de ~1.2 GB)"
 aws_ ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
 
 # La IP publica no esta en describe-tasks: hay que ir al ENI.
-TASK_ARN="$(aws_ ecs list-tasks --cluster "$CLUSTER" --service-name "$SERVICE" \
-    --query 'taskArns[0]' --output text)"
-ENI="$(aws_ ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
-    --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value" --output text)"
-PUBLIC_IP="$(aws_ ec2 describe-network-interfaces --network-interface-ids "$ENI" \
-    --query 'NetworkInterfaces[0].Association.PublicIp' --output text)"
+PUBLIC_IP="$("$ROOT/scripts/local/serve-ip.sh")"
 
 echo "==> URL: http://${PUBLIC_IP}:8501"
 echo -n "==> health: "
