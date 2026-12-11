@@ -140,3 +140,77 @@ def test_reemplazar_la_tarea_no_deja_dos_corriendo():
     assert config["MinimumHealthyPercent"] == 0
     assert config["MaximumPercent"] == 100
     assert config["DeploymentCircuitBreaker"]["Rollback"] is True
+
+def _schedules(template: assertions.Template) -> dict[str, dict]:
+    return template.find_resources("AWS::Scheduler::Schedule")
+
+
+def _target_arn(schedule: dict) -> str:
+    """El ARN trae `AWS::Partition` como token; se resuelve a 'aws'."""
+    arn = schedule["Properties"]["Target"]["Arn"]
+    if isinstance(arn, str):
+        return arn
+    return "".join(
+        part if isinstance(part, str) else "aws"
+        for part in arn["Fn::Join"][1]
+    )
+
+
+def _target_input(schedule: dict) -> dict:
+    """El input es Fn::Join cuando service/cluster son tokens."""
+    value = schedule["Properties"]["Target"]["Input"]
+    if isinstance(value, dict):
+        value = "".join(
+            part if isinstance(part, str) else "TOKEN"
+            for part in value["Fn::Join"][1]
+        )
+    return json.loads(value)
+
+
+def test_hay_un_schedule_de_encendido_y_uno_de_apagado():
+    names = {s["Properties"]["Name"] for s in _schedules(_template()).values()}
+    assert names == {"pinguinos-serve-on", "pinguinos-serve-off"}
+
+
+def test_los_schedules_invocan_update_service_de_ecs():
+    for schedule in _schedules(_template()).values():
+        assert _target_arn(schedule) == "arn:aws:scheduler:::aws-sdk:ecs:updateService"
+
+
+def test_el_schedule_de_la_manana_enciende_y_el_de_la_noche_apaga():
+    by_name = {s["Properties"]["Name"]: s for s in _schedules(_template()).values()}
+    on_schedule = by_name["pinguinos-serve-on"]
+    off = _target_input(by_name["pinguinos-serve-off"])
+    on = _target_input(on_schedule)
+    assert (on["desiredCount"], off["desiredCount"]) == (1, 0)
+    # service y cluster son tokens: se verifican por el recurso que referencian
+    raw = json.dumps(on_schedule["Properties"]["Target"]["Input"])
+    assert "ServeService" in raw
+    assert "ServeCluster" in raw
+
+
+def test_los_schedules_corren_en_utc_a_la_hora_esperada():
+    by_name = {s["Properties"]["Name"]: s for s in _schedules(_template()).values()}
+    assert by_name["pinguinos-serve-on"]["Properties"]["ScheduleExpression"] == (
+        "cron(0 15 * * ? *)"
+    )
+    assert by_name["pinguinos-serve-off"]["Properties"]["ScheduleExpression"] == (
+        "cron(0 23 * * ? *)"
+    )
+
+
+def test_el_rol_del_scheduler_solo_actualiza_el_servicio():
+    template = _template()
+    logical_id = next(
+        lid for lid, role in template.find_resources("AWS::IAM::Role").items()
+        if "scheduler.amazonaws.com" in json.dumps(
+            role["Properties"]["AssumeRolePolicyDocument"]
+        )
+    )
+    statements = _statements(template, logical_id)
+    blob = json.dumps(statements)
+    assert "ecs:UpdateService" in blob
+    assert "iam:PassRole" not in blob
+    assert "ecs:UpdateService" in json.dumps(
+        [s.get("Action") for s in statements]
+    )
