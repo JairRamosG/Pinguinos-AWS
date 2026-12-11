@@ -513,6 +513,9 @@ Mínimo viable:
   tarea de entrenamiento fallida (exit ≠ 0).
 - **Logs JSON estructurados** (`{"event": "prediction", "species": "Gentoo", "model": "..."}`) para
   poder consultarlos después.
+- **Scale-to-zero programado.** Fuera de horario el servicio de inferencia baja a `desired-count`
+  0 con EventBridge Scheduler: el IPv4 público y el cómputo desaparecen con la tarea, mientras el
+  cluster, el SG y el log group siguen existiendo.
 
 ### 4.12 CI/CD
 
