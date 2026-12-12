@@ -16,11 +16,14 @@ env=cdk.Environment(
 
 image_tag = app.node.try_get_context("image_tag") or os.getenv('PENGUINS_TAG') or "unknown"
 
+alarm_email = app.node.try_get_context("alarm_email") or ""
+
 
 pinguinos = PinguinosStack(
     app, "PinguinosStack",
     env=env,
-    image_tag=image_tag
+    image_tag=image_tag,
+    alarm_email=alarm_email,
 )
 
 PinguinosServeStack(
@@ -31,6 +34,7 @@ PinguinosServeStack(
     image_tag=image_tag,
     model_run=app.node.try_get_context("model_run") or "",
     allowed_ip=app.node.try_get_context("allowed_ip") or "",
+    alarm_topic=pinguinos.alarm_topic,
 )
 
 app.synth()
