@@ -243,6 +243,16 @@ def test_la_alarma_de_errores_usa_la_metrica_de_prediccion():
     assert alarms["pinguinos-serve-errors"]["Threshold"] == 1
 
 
+def test_el_patron_del_filtro_coincide_con_el_log_de_serve():
+    """El filter pattern compara texto literal: si el log cambia, la metrica muere."""
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[2] / "src/penguins_ml/serve.py"
+    ).read_text(encoding="utf-8")
+    assert "prediccion fallida" in source
+
+
 def test_las_alarmas_publican_al_topico():
     template = _template()
     for alarm in template.find_resources("AWS::CloudWatch::Alarm").values():
