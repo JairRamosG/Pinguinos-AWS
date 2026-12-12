@@ -16,7 +16,14 @@ env=cdk.Environment(
 
 image_tag = app.node.try_get_context("image_tag") or os.getenv('PENGUINS_TAG') or "unknown"
 
-alarm_email = app.node.try_get_context("alarm_email") or ""
+# Sin email las alarmas existen pero no notifican; el stack avisa. El entorno
+# permite exportarlo una vez y que todos los deploys lo mantengan (incluido
+# run-training.sh, que sin esto borraria la suscripcion).
+alarm_email = (
+    app.node.try_get_context("alarm_email")
+    or os.getenv("PENGUINS_ALARM_EMAIL")
+    or ""
+)
 
 
 pinguinos = PinguinosStack(
