@@ -7,7 +7,10 @@ from aws_cdk import aws_ec2 as ec2
 from pinguinos.pinguinos_stack import PinguinosStack
 
 
-def _template(image_tag: str = "abc1234") -> assertions.Template:
+def _template(
+    image_tag: str = "abc1234",
+    alarm_email: str = "",
+) -> assertions.Template:
     app = core.App()
 
     network = core.Stack(app, "network")
@@ -21,7 +24,9 @@ def _template(image_tag: str = "abc1234") -> assertions.Template:
         ],
     )
 
-    stack = PinguinosStack(app, "pinguinos", vpc=vpc, image_tag=image_tag)
+    stack = PinguinosStack(
+        app, "pinguinos", vpc=vpc, image_tag=image_tag, alarm_email=alarm_email
+    )
     return assertions.Template.from_stack(stack)
 
 
@@ -336,3 +341,32 @@ def test_exporta_lo_que_necesita_el_script():
     for key in ("TrainingClusterName", "TrainingTaskDefinitionArn", "TrainingSubnetIds",
                 "TrainingSecurityGroupId", "TrainingLogGroupName"):
         assert key in outputs
+
+def test_hay_un_topico_y_una_suscripcion_por_email():
+    template = _template(alarm_email="ops@example.com")
+    template.resource_count_is("AWS::SNS::Topic", 1)
+    subs = template.find_resources("AWS::SNS::Subscription")
+    assert len(subs) == 1
+    assert next(iter(subs.values()))["Properties"]["Protocol"] == "email"
+
+
+def test_sin_email_no_hay_suscripcion_pero_si_topico():
+    template = _template(alarm_email="")
+    template.resource_count_is("AWS::SNS::Topic", 1)
+    template.resource_count_is("AWS::SNS::Subscription", 0)
+
+
+def test_la_alarma_del_job_usa_la_metrica_del_log():
+    template = _template()
+    filters = template.find_resources("AWS::Logs::MetricFilter")
+    assert len(filters) == 1
+    transform = next(iter(filters.values()))["Properties"]["MetricTransformations"][0]
+    assert transform["MetricName"] == "TrainingErrors"
+    assert transform["MetricNamespace"] == "Pinguinos/Train"
+
+    alarms = template.find_resources("AWS::CloudWatch::Alarm")
+    alarm = next(iter(alarms.values()))["Properties"]
+    assert alarm["MetricName"] == "TrainingErrors"
+    assert alarm["Threshold"] == 1
+    assert alarm["TreatMissingData"] == "notBreaching"
+    assert alarm["AlarmActions"]

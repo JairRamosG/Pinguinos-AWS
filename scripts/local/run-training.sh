@@ -47,8 +47,15 @@ fi
 
 # El tag es un valor de despliegue: la task definition se versiona con CDK.
 # `uv run` activa el venv para que `python3 app.py` encuentre aws-cdk-lib.
+# El deploy de entrenamiento tambien reconcilia el topico de alarmas: si el
+# email no viaja, CloudFormation borra la suscripcion. Se toma del entorno.
+ALARM_CONTEXT=()
+if [[ -n "${PENGUINS_ALARM_EMAIL:-}" ]]; then
+    ALARM_CONTEXT=(-c alarm_email="$PENGUINS_ALARM_EMAIL")
+fi
+
 echo "==> Deploy de la task definition con la imagen ${TAG}"
-(cd "$ROOT" && uv run cdk deploy "$STACK" -c image_tag="$TAG")
+(cd "$ROOT" && uv run cdk deploy "$STACK" -c image_tag="$TAG" ${ALARM_CONTEXT[@]+"${ALARM_CONTEXT[@]}"})
 
 output() {
     aws_ cloudformation describe-stacks --stack-name "$STACK" \

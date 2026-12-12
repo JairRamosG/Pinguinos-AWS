@@ -1,16 +1,21 @@
 from aws_cdk import (
+    Annotations,
     CfnOutput,
     Duration,
     Fn,
     RemovalPolicy,
     Stack,
     Tags,
-    aws_s3 as s3,
+    aws_cloudwatch as cloudwatch,
+    aws_cloudwatch_actions as cloudwatch_actions,
     aws_ecr as ecr,
     aws_ec2 as ec2,
     aws_ecs as ecs,
     aws_iam as iam,
     aws_logs as logs,
+    aws_s3 as s3,
+    aws_sns as sns,
+    aws_sns_subscriptions as subscriptions,
     aws_ssm as ssm
 )
 from constructs import Construct
@@ -26,8 +31,17 @@ class PinguinosStack(Stack):
             *,
             vpc: ec2.IVpc | None = None,
             image_tag: str = "unknown",
+            alarm_email: str = "",
             **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
+
+        # Un solo topico para todas las alarmas del proyecto. Serve lo hereda
+        # desde app.py, asi hay una sola suscripcion que confirmar.
+        self.alarm_topic = sns.Topic(
+            self, "AlarmTopic",
+            topic_name="pinguinos-alarms",
+            display_name="Pinguinos",
+        )
 
         # --- Bucket para datos y modelos --- 
         bucket = s3.Bucket(
@@ -254,6 +268,47 @@ class PinguinosStack(Stack):
             log_group_name="/ecs/pinguinos/train",
             retention=logs.RetentionDays.TWO_WEEKS,
             removal_policy=RemovalPolicy.DESTROY,
+        )
+
+        # --- Alertas del job (issue #16) ---
+        # La suscripcion necesita confirmacion manual: AWS manda un mail. Hasta
+        # entonces el topico existe pero no entrega. Sin email, el synth avisa
+        # en vez de fallar.
+        if alarm_email:
+            self.alarm_topic.add_subscription(
+                subscriptions.EmailSubscription(alarm_email)
+            )
+        else:
+            Annotations.of(self).add_warning(
+                "alarm_email vacio: las alarmas se crean pero nadie las recibe."
+            )
+
+        # El CLI escribe `ERROR <mensaje>` en cada camino de falla. El filtro
+        # convierte ese log en una metrica que se puede alarmar. default_value=0
+        # hace que la metrica exista aunque no haya corridas.
+        train_errors = logs.MetricFilter(
+            self, "TrainingErrors",
+            log_group=log_group,
+            filter_pattern=logs.FilterPattern.literal("ERROR"),
+            metric_namespace="Pinguinos/Train",
+            metric_name="TrainingErrors",
+            default_value=0,
+        )
+
+        train_failed = cloudwatch.Alarm(
+            self, "TrainingFailedAlarm",
+            alarm_name="pinguinos-train-failed",
+            alarm_description="El job de entrenamiento dejo un ERROR en el log",
+            metric=train_errors.metric(statistic="Sum", period=Duration.minutes(5)),
+            threshold=1,
+            evaluation_periods=1,
+            comparison_operator=(
+                cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD
+            ),
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        )
+        train_failed.add_alarm_action(
+            cloudwatch_actions.SnsAction(self.alarm_topic)
         )
 
         # Execution role: lo que ECS necesita para ARRANCAR el contenedor.

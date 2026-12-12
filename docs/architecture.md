@@ -509,13 +509,30 @@ Mínimo viable:
   silencioso de costo y consola ilegible.
 - **Los logs de entrenamiento contienen métricas**, no solo errores. Deberías poder leer el
   resultado de la CV desde CloudWatch sin abrir S3.
-- **Alarmas**: CPU/memoria de la tarea de inferencia, tasa de errores de la tarea de inferencia,
-  tarea de entrenamiento fallida (exit ≠ 0).
+- **Alarmas**: CPU y memoria de la tarea de inferencia al 80% sostenido 15 min, errores de
+  predicción y job de entrenamiento fallido. Las cuatro publican a `pinguinos-alarms` (SNS) y
+  declaran `treat_missing_data=notBreaching`, porque el servicio escala a cero y sin tarea no hay
+  métricas de ECS. El fallo del job se detecta por un `MetricFilter` sobre `ERROR` en el log: ECS
+  no publica exit codes como métrica. El email entra por `-c alarm_email` o `PENGUINS_ALARM_EMAIL`;
+  sin él la suscripción no se crea y el synth avisa.
 - **Logs JSON estructurados** (`{"event": "prediction", "species": "Gentoo", "model": "..."}`) para
   poder consultarlos después.
 - **Scale-to-zero programado.** Fuera de horario el servicio de inferencia baja a `desired-count`
   0 con EventBridge Scheduler: el IPv4 público y el cómputo desaparecen con la tarea, mientras el
   cluster, el SG y el log group siguen existiendo.
+
+```mermaid
+flowchart LR
+    CPU["AWS/ECS<br/>CPUUtilization"] --> A1["alarma cpu"]
+    MEM["AWS/ECS<br/>MemoryUtilization"] --> A2["alarma memory"]
+    LS["/ecs/pinguinos/serve"] --> F1["filter<br/>prediccion fallida"] --> A3["alarma errors"]
+    LT["/ecs/pinguinos/train"] --> F2["filter<br/>ERROR"] --> A4["alarma train failed"]
+    A1 --> SNS["SNS pinguinos-alarms"]
+    A2 --> SNS
+    A3 --> SNS
+    A4 --> SNS
+    SNS --> MAIL["email confirmado"]
+```
 
 ### 4.12 CI/CD
 
@@ -563,6 +580,11 @@ Costo mensual aproximado (precios de lista de us-east-1, verifícalos antes de c
 
 El IPv4 público es la línea de red que reemplazó al NAT y al ALB. No es gratis, pero cuesta una
 fracción y no añade infraestructura que este proyecto no use.
+
+**Leer el gasto del mes.** Cost Explorer → agrupar por la etiqueta `project` = `pinguinos`, o
+filtrar por servicio con esa etiqueta. El budget `Pinguinos-Mensual` (issue #1) avisa al 80% de
+$5, pero no desglosa: para saber qué pesa, agrupá por `Service`. Con scale-to-zero, el rubro más
+caro debería ser la EC2 de desarrollo, no el servicio.
 
 ---
 
