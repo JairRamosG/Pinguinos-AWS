@@ -5,6 +5,8 @@ from aws_cdk import (
     RemovalPolicy,
     Stack,
     Tags,
+    aws_cloudwatch as cloudwatch,
+    aws_cloudwatch_actions as cloudwatch_actions,
     aws_ec2 as ec2,
     aws_ecr as ecr,
     aws_ecs as ecs,
@@ -12,7 +14,8 @@ from aws_cdk import (
     aws_logs as logs,
     aws_s3 as s3,
     aws_scheduler as scheduler,
-    aws_scheduler_targets as scheduler_targets
+    aws_scheduler_targets as scheduler_targets,
+    aws_sns as sns
 )
 from constructs import Construct
 
@@ -37,8 +40,15 @@ class PinguinosServeStack(Stack):
             image_tag: str = "unknown",
             model_run: str = "",
             allowed_ip: str = "",
+            alarm_topic: sns.ITopic | None = None,
             **kwargs) -> None:
         super().__init__(scope, construct_id, **kwargs)
+
+        # En produccion el topico viene del stack de entrenamiento (una sola
+        # suscripcion). El fallback permite desplegar serve solo y en tests.
+        topic = alarm_topic or sns.Topic(
+            self, "AlarmTopic", topic_name="pinguinos-serve-alarms"
+        )
 
 
         dev_vpc = vpc if vpc is not None else ec2.Vpc.from_lookup(
@@ -244,6 +254,69 @@ class PinguinosServeStack(Stack):
             "Apaga el servicio de inferencia 5:00 PM CDMX",
             *SERVE_OFF_CRON, desired_count=0,
         )
+
+        # --- Alarmas del servicio (issue #16) ---
+        def _service_alarm(
+            construct_id: str,
+            name: str,
+            description: str,
+            metric: cloudwatch.IMetric,
+        ) -> cloudwatch.Alarm:
+            alarm = cloudwatch.Alarm(
+                self, construct_id,
+                alarm_name=name,
+                alarm_description=description,
+                metric=metric,
+                threshold=80,
+                evaluation_periods=3,
+                comparison_operator=(
+                    cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD
+                ),
+                # Con scale-to-zero no hay metrica fuera de horario: sin esto la
+                # alarma queda en INSUFFICIENT_DATA media vida.
+                treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+            )
+            alarm.add_alarm_action(cloudwatch_actions.SnsAction(topic))
+            return alarm
+
+        # 3 periodos de 5 min: el arranque del contenedor sube CPU al 100%
+        # mientras carga pandas y sklearn. Con 1 periodo, cada deploy alerta.
+        _service_alarm(
+            "ServeCpuAlarm", "pinguinos-serve-cpu",
+            "CPU del servicio de inferencia por encima del 80%",
+            service.metric_cpu_utilization(),
+        )
+        _service_alarm(
+            "ServeMemoryAlarm", "pinguinos-serve-memory",
+            "Memoria del servicio de inferencia por encima del 80%",
+            service.metric_memory_utilization(),
+        )
+
+        # serve.py loguea "prediccion fallida: ..." cuando predict() revienta.
+        prediction_errors = logs.MetricFilter(
+            self, "PredictionErrors",
+            log_group=log_group,
+            filter_pattern=logs.FilterPattern.literal("prediccion fallida"),
+            metric_namespace="Pinguinos/Serve",
+            metric_name="PredictionErrors",
+            default_value=0,
+        )
+
+        errors_alarm = cloudwatch.Alarm(
+            self, "PredictionErrorsAlarm",
+            alarm_name="pinguinos-serve-errors",
+            alarm_description="Una prediccion fallo en la UI",
+            metric=prediction_errors.metric(
+                statistic="Sum", period=Duration.minutes(5)
+            ),
+            threshold=1,
+            evaluation_periods=1,
+            comparison_operator=(
+                cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD
+            ),
+            treat_missing_data=cloudwatch.TreatMissingData.NOT_BREACHING,
+        )
+        errors_alarm.add_alarm_action(cloudwatch_actions.SnsAction(topic))
 
         CfnOutput(self, "ServeClusterName", value=cluster.cluster_name)
         CfnOutput(self, "ServeServiceName", value=service.service_name)

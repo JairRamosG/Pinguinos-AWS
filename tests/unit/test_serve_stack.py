@@ -214,3 +214,36 @@ def test_el_rol_del_scheduler_solo_actualiza_el_servicio():
     assert "ecs:UpdateService" in json.dumps(
         [s.get("Action") for s in statements]
     )
+
+def test_hay_alarmas_de_cpu_y_memoria():
+    alarms = _template().find_resources("AWS::CloudWatch::Alarm")
+    ecs = [
+        a["Properties"] for a in alarms.values()
+        if a["Properties"]["Namespace"] == "AWS/ECS"
+    ]
+    assert {a["MetricName"] for a in ecs} == {"CPUUtilization", "MemoryUtilization"}
+    assert all(
+        a["Properties"]["TreatMissingData"] == "notBreaching"
+        for a in alarms.values()
+    )
+
+
+def test_la_alarma_de_errores_usa_la_metrica_de_prediccion():
+    template = _template()
+    filters = template.find_resources("AWS::Logs::MetricFilter")
+    transform = next(iter(filters.values()))["Properties"]["MetricTransformations"][0]
+    assert transform["MetricName"] == "PredictionErrors"
+    assert transform["MetricNamespace"] == "Pinguinos/Serve"
+
+    alarms = {
+        a["Properties"]["AlarmName"]: a["Properties"]
+        for a in template.find_resources("AWS::CloudWatch::Alarm").values()
+    }
+    assert alarms["pinguinos-serve-errors"]["MetricName"] == "PredictionErrors"
+    assert alarms["pinguinos-serve-errors"]["Threshold"] == 1
+
+
+def test_las_alarmas_publican_al_topico():
+    template = _template()
+    for alarm in template.find_resources("AWS::CloudWatch::Alarm").values():
+        assert alarm["Properties"]["AlarmActions"]

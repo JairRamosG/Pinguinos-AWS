@@ -49,6 +49,7 @@ def main() -> None:
     try:
         artifact = _load(_model_uri_from_argv(sys.argv[1:]))
     except ArtifactError as exc:
+        log.error("modelo no disponible: %s", exc)
         st.error(f"No se pudo cargar el modelo: {exc}")
         st.stop()
 
@@ -101,6 +102,7 @@ def main() -> None:
         try:
             species, probabilities = predict(artifact, values)
         except (ValueError, KeyError) as exc:
+            log.error("prediccion fallida: %s", exc)
             st.error(f"No se pudo predecir: {exc}")
             st.stop()
 
