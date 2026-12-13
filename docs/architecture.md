@@ -536,23 +536,34 @@ flowchart LR
 
 ### 4.12 CI/CD
 
-No es necesario para empezar, pero es la diferencia entre "yo puedo desplegar" y "cualquiera
-puede desplegar".
+El pipeline separa **automatizar el registro** de **decidir el despliegue**. Al mergear a `main`,
+GitHub publica en ECR las imágenes cuyo código cambió; la actualización del servicio en ECS queda en
+manos del operador.
 
 ```mermaid
 flowchart LR
-    PR["Pull request"] --> T1["pytest (unit)"]
-    T1 --> T2["cdk synth + cdk diff"]
-    T2 --> M["merge a main"]
-    M --> B["construye las tres imágenes, tag = SHA"]
-    B --> P["push a ECR"]
-    P --> D["cdk deploy"]
+    PR["Pull request"] --> T["pytest (sin AWS)"]
+    T --> D["cdk diff (rol plan)"]
+    D --> C["comentario + artefacto"]
+    M["merge a main"] --> P{"¿qué cambió?"}
+    P -->|"src, configs, base"| TR["imagen train"]
+    P -->|"src, configs, base"| SV["imagen serve"]
+    P -->|"solo docker/serve"| SV
+    TR --> ECR["ECR :SHA"]
+    SV --> ECR
+    ECR -.->|"manual"| DEP["deploy ECS"]
 ```
 
-- **GitHub Actions se autentica contra AWS vía OIDC**, no con access keys estáticas.
-- `cdk diff` en CI es un artefacto de revisión: los revisores ven qué va a cambiar en la cuenta.
-- Separación de entornos: dos stacks (`-dev`, `-prod`) o dos cuentas, desde el mismo código,
-  parametrizados por contexto de CDK.
+- **GitHub Actions se autentica con OIDC**, no con access keys estáticas. Tres roles: `plan`
+  (`pull_request`) para el diff, `train` y `serve` (`ref:refs/heads/main`) para publicar. Ninguno
+  puede desplegar, y cada uno publica en un solo repositorio de ECR.
+- **Un workflow por imagen con `paths`.** Los insumos compartidos (`src/`, `configs/`,
+  `Dockerfile.base`, `uv.lock`) están en los dos filtros: si faltara uno, una imagen quedaría vieja
+  con el pipeline en verde.
+- **Registro automático, despliegue manual.** El merge deja el artefacto en ECR con el tag del
+  commit; cambiar lo que corre sigue siendo una decisión del operador (`deploy-serve.sh --tag <sha>`).
+- `cdk diff` es un artefacto de revisión, no un gate: se comenta en el PR y no bloquea el merge.
+- Separación de entornos (dos stacks o dos cuentas) queda fuera de este proyecto.
 
 ### 4.13 Control de costos
 
