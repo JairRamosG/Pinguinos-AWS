@@ -5,6 +5,7 @@ import aws_cdk as cdk
 
 from pinguinos.pinguinos_stack import PinguinosStack
 from pinguinos.serve_stack import PinguinosServeStack
+from pinguinos.ci_stack import GithubOidcStack
 
 
 app = cdk.App()
@@ -42,6 +43,11 @@ PinguinosServeStack(
     model_run=app.node.try_get_context("model_run") or "",
     allowed_ip=app.node.try_get_context("allowed_ip") or "",
     alarm_topic=pinguinos.alarm_topic,
+)
+
+GithubOidcStack(
+    app, "GithubOidcStack",
+    env=env
 )
 
 app.synth()
