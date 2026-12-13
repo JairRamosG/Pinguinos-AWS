@@ -25,18 +25,16 @@ def _roles(template: assertions.Template) -> dict[str, dict]:
 
 
 def test_hay_un_rol_por_carril():
-    assert set(_roles(_template())) == {
-        "github-ci-plan", "github-ci-train", "github-ci-serve"
-    }
+    assert set(_roles(_template())) == {"github-ci-train", "github-ci-serve"}
 
 
-def test_el_subject_de_cada_rol_apunta_a_su_evento():
+def test_el_subject_usa_el_formato_inmutable_y_solo_main():
     roles = _roles(_template())
-    plan = json.dumps(roles["github-ci-plan"]["AssumeRolePolicyDocument"])
-    assert "repo:JairRamosG/Pinguinos-AWS:pull_request" in plan
     for name in ("github-ci-train", "github-ci-serve"):
         trust = json.dumps(roles[name]["AssumeRolePolicyDocument"])
-        assert "repo:JairRamosG/Pinguinos-AWS:ref:refs/heads/main" in trust
+        # Repo creado despues del 2026-07-15: el sub lleva owner_id y repo_id.
+        assert "repo:JairRamosG@109626982/Pinguinos-AWS@1441351215" in trust
+        assert "ref:refs/heads/main" in trust
         assert "pull_request" not in trust
 
 
@@ -48,17 +46,16 @@ def test_la_trust_policy_exige_el_audience_de_sts():
         assert "token.actions.githubusercontent.com" in trust
 
 
-def test_el_rol_de_prs_solo_asume_el_bootstrap():
+def test_ningun_rol_puede_asumir_el_bootstrap():
+    """Los roles solo publican imagenes: no despliegan."""
     template = _template()
-    statements = []
-    for policy in template.find_resources("AWS::IAM::Policy").values():
-        statements.extend(policy["Properties"]["PolicyDocument"]["Statement"])
-    assume = [
-        s for s in statements
-        if s["Action"] == "sts:AssumeRole"
+    documents = [
+        p["Properties"]["PolicyDocument"]
+        for p in template.find_resources("AWS::IAM::Policy").values()
     ]
-    assert len(assume) == 1
-    assert all("cdk-hnb659fds-" in json.dumps(r) for r in assume[0]["Resource"])
+    blob = json.dumps(documents)
+    assert "sts:AssumeRole" not in blob
+    assert "cloudformation:" not in blob
 
 
 def test_cada_rol_de_imagen_solo_publica_en_su_repositorio():
