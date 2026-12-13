@@ -33,10 +33,10 @@ def test_hay_un_rol_por_carril():
 def test_el_subject_de_cada_rol_apunta_a_su_evento():
     roles = _roles(_template())
     plan = json.dumps(roles["github-ci-plan"]["AssumeRolePolicyDocument"])
-    assert "repo:JairRamosG/Pinguinos-AWS:pull_request" in plan
+    assert "repo:JairRamosG@109626982/Pinguinos-AWS@1441351215:pull_request" in plan
     for name in ("github-ci-train", "github-ci-serve"):
         trust = json.dumps(roles[name]["AssumeRolePolicyDocument"])
-        assert "repo:JairRamosG/Pinguinos-AWS:ref:refs/heads/main" in trust
+        assert "repo:JairRamosG@109626982/Pinguinos-AWS@1441351215:ref:refs/heads/main" in trust
         assert "pull_request" not in trust
 
 

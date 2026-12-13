@@ -6,7 +6,17 @@ from aws_cdk import (
 )
 from constructs import Construct
 
-GITHUB_REPO = "JairRamosG/Pinguinos-AWS"
+# El repo se creo despues del 2026-07-15, asi que GitHub firma el `sub` con el
+# formato inmutable: nombres + owner_id + repo_id. Sin los IDs, STS rechaza el
+# token con "Not authorized to perform sts:AssumeRoleWithWebIdentity".
+GITHUB_OWNER = "JairRamosG"
+GITHUB_OWNER_ID = "109626982"
+GITHUB_REPO_NAME = "Pinguinos-AWS"
+GITHUB_REPO_ID = "1441351215"
+GITHUB_REPO = f"{GITHUB_OWNER}/{GITHUB_REPO_NAME}"
+GITHUB_SUBJECT = (
+    f"repo:{GITHUB_OWNER}@{GITHUB_OWNER_ID}/{GITHUB_REPO_NAME}@{GITHUB_REPO_ID}"
+)
 GITHUB_OIDC = "token.actions.githubusercontent.com"
 BOOTSTRAP_QUALIFIER = "hnb659fds"
 BOOTSTRAP_ROLES = ("deploy", "file-publishing", "image-publishing", "lookup")
@@ -63,8 +73,8 @@ class GithubOidcStack(Stack):
         self.plan_role = iam.Role(
             self, "PlanRole",
             role_name="github-ci-plan",
-            description=f"GitHub Actions: repo:{GITHUB_REPO}:pull_request",
-            assumed_by=_trust(f"repo:{GITHUB_REPO}:pull_request"),
+            description=f"GitHub Actions: {GITHUB_SUBJECT}:pull_request",
+            assumed_by=_trust(f"{GITHUB_SUBJECT}:pull_request"),
         )
 
         # le indico que va a usar los roles de la lista de bootstrap_arns
@@ -81,7 +91,7 @@ class GithubOidcStack(Stack):
                 self, construct_id,
                 role_name=name,
                 description=f"GitHub Actions: publica pinguinos/{repository}",
-                assumed_by=_trust(f"repo:{GITHUB_REPO}:ref:refs/heads/main"),
+                assumed_by=_trust(f"{GITHUB_SUBJECT}:ref:refs/heads/main"),
             )
             # Llave de acceso temporal
             role.add_to_policy(iam.PolicyStatement(
