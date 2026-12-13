@@ -21,11 +21,15 @@ GITHUB_OIDC = "token.actions.githubusercontent.com"
 BOOTSTRAP_QUALIFIER = "hnb659fds"
 BOOTSTRAP_ROLES = ("deploy", "file-publishing", "image-publishing", "lookup")
 PUSH_ACTIONS = (
+    # Subir capas.
     "ecr:BatchCheckLayerAvailability",
     "ecr:InitiateLayerUpload",
     "ecr:UploadLayerPart",
     "ecr:CompleteLayerUpload",
     "ecr:PutImage",
+    # Docker hace un HEAD del manifiesto antes de escribir el tag: sin esto,
+    # el push sube las capas y muere con "403 Forbidden" al final.
+    "ecr:BatchGetImage",
 )
 
 
