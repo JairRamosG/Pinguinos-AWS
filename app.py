@@ -50,4 +50,14 @@ GithubOidcStack(
     env=env
 )
 
+"""
+///
+STACK=GithubOidcStack
+gh variable set AWS_ACCOUNT_ID --body "$(AWS_PROFILE=mi-asus aws sts get-caller-identity --query Account --output text)"
+gh variable set AWS_PLAN_ROLE_ARN --body "$(AWS_PROFILE=mi-asus aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='PlanRoleArn'].OutputValue" --output text)"
+gh variable set AWS_TRAIN_ROLE_ARN --body "$(AWS_PROFILE=mi-asus aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='TrainRoleArn'].OutputValue" --output text)"
+gh variable set AWS_SERVE_ROLE_ARN --body "$(AWS_PROFILE=mi-asus aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='ServeRoleArn'].OutputValue" --output text)"
+///
+"""
+
 app.synth()
