@@ -543,8 +543,6 @@ manos del operador.
 ```mermaid
 flowchart LR
     PR["Pull request"] --> T["pytest (sin AWS)"]
-    T --> D["cdk diff (rol plan)"]
-    D --> C["comentario + artefacto"]
     M["merge a main"] --> P{"¿qué cambió?"}
     P -->|"src, configs, base"| TR["imagen train"]
     P -->|"src, configs, base"| SV["imagen serve"]
@@ -554,15 +552,18 @@ flowchart LR
     ECR -.->|"manual"| DEP["deploy ECS"]
 ```
 
-- **GitHub Actions se autentica con OIDC**, no con access keys estáticas. Tres roles: `plan`
-  (`pull_request`) para el diff, `train` y `serve` (`ref:refs/heads/main`) para publicar. Ninguno
-  puede desplegar, y cada uno publica en un solo repositorio de ECR.
+- **GitHub Actions se autentica con OIDC**, no con access keys estáticas. Dos roles, uno por imagen:
+  `github-ci-train` y `github-ci-serve`, ambos restringidos a `ref:refs/heads/main`. Ninguno puede
+  desplegar: cada uno publica en un solo repositorio de ECR.
+- **El `sub` es inmutable.** El repositorio se creó después del 2026-07-15, así que GitHub firma
+  `repo:owner@owner_id/repo@repo_id:ref:refs/heads/main`. Una trust con sólo los nombres no matchea.
+- **El rol de push necesita `ecr:BatchGetImage` además** de las acciones de subida: docker hace un
+  `HEAD` del manifiesto antes de escribir el tag, y sin ese permiso el push falla con 403 al final.
 - **Un workflow por imagen con `paths`.** Los insumos compartidos (`src/`, `configs/`,
   `Dockerfile.base`, `uv.lock`) están en los dos filtros: si faltara uno, una imagen quedaría vieja
   con el pipeline en verde.
 - **Registro automático, despliegue manual.** El merge deja el artefacto en ECR con el tag del
   commit; cambiar lo que corre sigue siendo una decisión del operador (`deploy-serve.sh --tag <sha>`).
-- `cdk diff` es un artefacto de revisión, no un gate: se comenta en el PR y no bloquea el merge.
 - Separación de entornos (dos stacks o dos cuentas) queda fuera de este proyecto.
 
 ### 4.13 Control de costos
