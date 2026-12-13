@@ -1,0 +1,34 @@
+name: Image train
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "configs/**"
+      - "Dockerfile.base"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "docker/train.Dockerfile"
+      - "scripts/local/build-images.sh"
+      - "scripts/local/build-and-push.sh"
+      - ".github/workflows/images-train.yml"
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_TRAIN_ROLE_ARN }}
+          aws-region: us-east-1
+          role-session-name: github-train
+      - run: ./scripts/local/build-and-push.sh train
