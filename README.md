@@ -42,6 +42,31 @@ aws ecs update-service --cluster pinguinos-serve --service pinguinos-serve --des
 
 Al volver a 1 la tarea es nueva y la IP cambia: usá `serve-ip.sh`.
 
+## Pipeline
+
+Los tests corren en cada PR. Al mergear a `main`, GitHub publica en ECR las imágenes cuyo código
+cambió (`images-train.yml` e `images-serve.yml`, cada uno con sus `paths`) y comenta el `cdk diff`
+del PR. El deploy a ECS **no** es automático: el artefacto queda listo y vos decidís cuándo
+aplicarlo.
+
+Configuración única del repositorio:
+
+```bash
+gh variable set AWS_ACCOUNT_ID      --body 792440910424
+gh variable set AWS_PLAN_ROLE_ARN   --body arn:aws:iam::792440910424:role/github-ci-plan
+gh variable set AWS_TRAIN_ROLE_ARN  --body arn:aws:iam::792440910424:role/github-ci-train
+gh variable set AWS_SERVE_ROLE_ARN  --body arn:aws:iam::792440910424:role/github-ci-serve
+gh variable set ALLOWED_IP          --body "$(curl -fsS https://checkip.amazonaws.com)/32"
+gh variable set ALARM_EMAIL         --body "tu-correo@ejemplo.com"
+```
+
+Después de mergear, desplegá el artefacto que publicó CI:
+
+```bash
+git switch main && git pull --ff-only
+./scripts/local/deploy-serve.sh --tag "$(git rev-parse --short HEAD)"
+```
+
 ## Tests
 
 ```bash
