@@ -45,46 +45,7 @@ en detalle en `docs/`; este archivo es el punto de entrada.
 
 ## Arquitectura
 
-```mermaid
-flowchart LR
-    subgraph LOCAL["Desarrollo local"]
-        CODE["Código fuente<br/>src/ · configs/ · docker/"]
-        OPS["Scripts de operación"]
-    end
-
-    subgraph CI["GitHub Actions · OIDC"]
-        TEST["Pruebas · pytest"]
-        PUB["Publicación de imágenes"]
-    end
-
-    subgraph AWS["AWS · us-east-1"]
-        ECR[("ECR<br/>train · serve · jupyter · mlflow")]
-        S3D[("S3 datos<br/>data/raw · data/processed")]
-        S3M[("S3 modelos<br/>models/ · reports/")]
-        JOB["ECS Fargate<br/>job de entrenamiento"]
-        SRV["ECS Fargate<br/>servicio Streamlit :8501"]
-        DEV["EC2 de desarrollo<br/>Jupyter · MLflow"]
-        OBS["CloudWatch Logs<br/>SNS pinguinos-alarms"]
-    end
-
-    BROWSER["Navegador"]
-
-    CODE --> TEST --> PUB
-    PUB -->|"tag = SHA del commit"| ECR
-    OPS -->|"despliega y lanza"| JOB
-    OPS -->|"despliega"| SRV
-    ECR -->|"imagen train"| JOB
-    ECR -->|"imagen serve"| SRV
-    ECR -->|"imágenes jupyter / mlflow"| DEV
-    S3D -->|"dataset"| JOB
-    JOB -->|"model.pkl + manifest.json + cv.json"| S3M
-    S3M -->|"carga única al arrancar"| SRV
-    JOB --> OBS
-    SRV --> OBS
-    DEV --> OBS
-    BROWSER -->|":8501 · solo IP autorizada"| SRV
-    OPS -.->|"túnel SSM"| DEV
-```
+![Arquitectura de Pinguinos AWS](Arquirectura.png)
 
 Principios de diseño:
 
