@@ -22,10 +22,7 @@
 ![JupyterLab](https://img.shields.io/badge/JupyterLab-4.6+-F37626?style=for-the-badge&logo=jupyter&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/GitHub%20Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)
 
-**Pinguinos AWS** implementa el ciclo de vida completo de un modelo de clasificación sobre
-AWS. Usa el dataset Palmer Penguins como caso de estudio: almacena los datos en S3, entrena
-un pipeline de `scikit-learn` en una tarea efímera de ECS Fargate, persiste el artefacto con
-su procedencia y lo sirve mediante una aplicación Streamlit en Fargate.
+**Pinguinos AWS** Es una plantilla que hice para poder ejecutar los experimentos de mi tesis de mantenimiento predictivo, implementa el ciclo de vida completo de un modelo de clasificación sobre AWS. Usa el dataset Palmer Penguins como caso de estudio para evitar complejidad en los datos y enfocarme en la infraestructura: almacena los datos en S3, entrena un pipeline de `scikit-learn` en una tarea efímera de ECS Fargate, persiste el artefacto con su procedencia y lo sirve mediante una aplicación Streamlit en Fargate.
 
 Es un proyecto de aprendizaje construido issue por issue. La arquitectura está documentada
 en detalle en `docs/`; este archivo es el punto de entrada.
